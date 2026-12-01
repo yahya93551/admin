@@ -24,8 +24,8 @@ const supabaseAdmin = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
 )
 
-export async function middleware(req: NextRequest) {
-  let response = NextResponse.next({
+export async function proxy(req: NextRequest) {
+  const response = NextResponse.next({
     request: {
       headers: req.headers,
     },

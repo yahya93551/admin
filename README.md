@@ -6,6 +6,8 @@ A Next.js admin dashboard application with TypeScript, Tailwind CSS, and Supabas
 
 - **Authentication**: Supabase-based user authentication
 - **Role-Based Access Control**: Admin-only access to dashboard
+- **Subscription Operations**: Review manual subscription requests and monitor WaafiPay payment outcomes
+- **Account Deletion Operations**: Review deletion requests, reject them, or permanently delete the requester account while preserving shared workspace records
 - **Responsive Design**: Built with Tailwind CSS
 - **TypeScript**: Full type safety
 - **Next.js 13+**: App Router with latest features
@@ -72,6 +74,25 @@ admin/
 npm run build
 npm start
 ```
+
+## Subscription administration
+
+Global admins can open **Subscription Requests** to review WaafiPay payment
+records, including pending, succeeded, and failed outcomes. Payment activity
+refreshes automatically every 15 seconds and can also be refreshed manually.
+This view is read-only; it does not initiate charges or change payment status.
+Manual subscription request approval and decline remain separate actions.
+
+Global admins can open **Account Deletions** to review pending account deletion
+requests. Approving a member request deletes only that account and preserves
+shared tenant data. Approving an owner request requires transferring the
+workspace to an active member first. Apply the
+`20261130000000_add_account_deletion_admin_workflow.sql` Supabase migration
+before deploying this admin feature.
+
+Tenant owners and admins have tenant-scoped dashboard access. Global-only user,
+inventory-user, and subscription administration features are only shown to
+global admins.
 
 ## Technologies Used
 

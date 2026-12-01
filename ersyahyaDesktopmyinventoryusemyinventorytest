@@ -1,0 +1,39 @@
+[1mdiff --git a/README.md b/README.md[m
+[1mindex 1efa368..5cb6bbc 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -6,6 +6,8 @@[m [mA Next.js admin dashboard application with TypeScript, Tailwind CSS, and Supabas[m
+ [m
+ - **Authentication**: Supabase-based user authentication[m
+ - **Role-Based Access Control**: Admin-only access to dashboard[m
+[32m+[m[32m- **Subscription Operations**: Review manual subscription requests and monitor WaafiPay payment outcomes[m
+[32m+[m[32m- **Account Deletion Operations**: Review deletion requests, reject them, or permanently delete the requester account while preserving shared workspace records[m
+ - **Responsive Design**: Built with Tailwind CSS[m
+ - **TypeScript**: Full type safety[m
+ - **Next.js 13+**: App Router with latest features[m
+[36m@@ -73,6 +75,25 @@[m [mnpm run build[m
+ npm start[m
+ ```[m
+ [m
+[32m+[m[32m## Subscription administration[m
+[32m+[m
+[32m+[m[32mGlobal admins can open **Subscription Requests** to review WaafiPay payment[m
+[32m+[m[32mrecords, including pending, succeeded, and failed outcomes. Payment activity[m
+[32m+[m[32mrefreshes automatically every 15 seconds and can also be refreshed manually.[m
+[32m+[m[32mThis view is read-only; it does not initiate charges or change payment status.[m
+[32m+[m[32mManual subscription request approval and decline remain separate actions.[m
+[32m+[m
+[32m+[m[32mGlobal admins can open **Account Deletions** to review pending account deletion[m
+[32m+[m[32mrequests. Approving a member request deletes only that account and preserves[m
+[32m+[m[32mshared tenant data. Approving an owner request requires transferring the[m
+[32m+[m[32mworkspace to an active member first. Apply the[m
+[32m+[m[32m`20261130000000_add_account_deletion_admin_workflow.sql` Supabase migration[m
+[32m+[m[32mbefore deploying this admin feature.[m
+[32m+[m
+[32m+[m[32mTenant owners and admins have tenant-scoped dashboard access. Global-only user,[m
+[32m+[m[32minventory-user, and subscription administration features are only shown to[m
+[32m+[m[32mglobal admins.[m
+[32m+[m
+ ## Technologies Used[m
+ [m
+ - **Next.js** - React framework[m

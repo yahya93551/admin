@@ -32,31 +32,62 @@ function isExpiringSoon(value: string | null | undefined) {
   return activeUntil >= now && activeUntil <= inThirtyDays
 }
 
+async function fetchSubscriptionRequests(): Promise<RequestItem[]> {
+  const response = await fetch('/api/admin/subscriptions/requests', { cache: 'no-store' })
+  const json = await response.json()
+  if (!response.ok) {
+    throw new Error(json.error || 'Failed to load requests')
+  }
+  if (!Array.isArray(json.requests)) {
+    throw new Error('Subscription request response was invalid')
+  }
+  return json.requests as RequestItem[]
+}
+
 export default function SubscriptionRequestsManager() {
   const [requests, setRequests] = useState<RequestItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [actionLoading, setActionLoading] = useState<Record<string, boolean>>({})
-
-  useEffect(() => {
-    loadRequests()
-  }, [])
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null)
 
   const loadRequests = async () => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/admin/subscriptions/requests')
-      if (!res.ok) throw new Error('Failed to load requests')
-      const json = await res.json()
-      setRequests(json.requests || [])
+      setRequests(await fetchSubscriptionRequests())
+      setLastUpdated(new Date().toISOString())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error')
     } finally {
       setLoading(false)
     }
   }
+
+  useEffect(() => {
+    let active = true
+    const refreshRequests = async () => {
+      try {
+        const freshRequests = await fetchSubscriptionRequests()
+        if (!active) return
+        setRequests(freshRequests)
+        setLastUpdated(new Date().toISOString())
+        setError(null)
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'Unknown error')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    void refreshRequests()
+    const interval = window.setInterval(() => void refreshRequests(), 30000)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [])
 
   const handleAction = async (id: string, action: 'approve' | 'decline') => {
     setError(null)
@@ -113,7 +144,22 @@ export default function SubscriptionRequestsManager() {
           <h2 className="text-lg font-semibold">Subscription dashboard</h2>
           <p className="text-sm text-slate-500">View active, pending, and inactive tenant subscriptions. Pending requests are shown as review notifications.</p>
         </div>
-        <div className="text-sm text-slate-600">{loading ? 'Loading subscriptions…' : `${requests.length} total subscription record${requests.length === 1 ? '' : 's'}`}</div>
+        <div className="flex items-center gap-3 text-sm text-slate-600">
+          <span>
+            {loading
+              ? 'Loading subscriptions…'
+              : `${requests.length} total subscription record${requests.length === 1 ? '' : 's'}`}
+            {lastUpdated ? ` · Updated ${formatTimestamp(lastUpdated)}` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadRequests()}
+            disabled={loading}
+            className="rounded-xl border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Refresh
+          </button>
+        </div>
       </div>
 
       {error && <div className="rounded-2xl bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}

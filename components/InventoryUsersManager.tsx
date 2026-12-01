@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { TenantRole } from '@/types'
 
 type ManageableRole = Exclude<TenantRole, 'super_admin'>
@@ -22,6 +22,11 @@ interface InviteFormData {
   tenantId: string
 }
 
+interface AdminUser {
+  id: string
+  email: string | null
+}
+
 const VALID_ROLES: ManageableRole[] = ['owner', 'accountant', 'sales', 'admin']
 
 export default function InventoryUsersManager() {
@@ -41,50 +46,81 @@ export default function InventoryUsersManager() {
   const [selectedRole, setSelectedRole] = useState<string | null>(null)
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
 
-  // Load users on component mount
-  useEffect(() => {
-    loadUsers()
-    fetchTenants()
+  const fetchTenants = useCallback(async () => {
+    const response = await fetch('/api/admin/users')
+    if (!response.ok) {
+      throw new Error('Failed to load tenants')
+    }
+    const data = await response.json() as { users?: AdminUser[] }
+    return (data.users ?? []).map((user) => ({
+      id: user.id,
+      email: user.email ?? '',
+    }))
   }, [])
 
-  const fetchTenants = async () => {
-    try {
-      const response = await fetch('/api/admin/users')
-      if (!response.ok) {
-        throw new Error('Failed to load tenants')
-      }
-      const data = await response.json()
-      // Map auth users to tenants
-      const availableTenants = (data.users || []).map((u: any) => ({
-        id: u.id,
-        email: u.email,
-      }))
-      setTenants(availableTenants)
-      if (availableTenants.length > 0 && !formData.tenantId) {
-        setFormData((prev) => ({ ...prev, tenantId: availableTenants[0].id }))
-      }
-    } catch (err) {
-      // Tenants are optional for the UI
-      console.warn('Could not load tenants:', err)
+  const fetchUsers = useCallback(async () => {
+    const response = await fetch('/api/admin/inventory-users', { cache: 'no-store' })
+    const data = await response.json()
+    if (!response.ok) {
+      throw new Error(data.error || 'Failed to load users')
     }
-  }
+    if (!Array.isArray(data.users)) {
+      throw new Error('Inventory user response was invalid')
+    }
+    return data.users as InventoryUser[]
+  }, [])
 
   const loadUsers = async () => {
+    setLoading(true)
+    setError(null)
     try {
-      setLoading(true)
-      setError(null)
-      const response = await fetch('/api/admin/inventory-users')
-      if (!response.ok) {
-        throw new Error('Failed to load users')
-      }
-      const data = await response.json()
-      setUsers(data.users || [])
+      setUsers(await fetchUsers())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error')
     } finally {
       setLoading(false)
     }
   }
+
+  useEffect(() => {
+    let active = true
+    const loadInitialUsers = async () => {
+      try {
+        const initialUsers = await fetchUsers()
+        if (active) {
+          setUsers(initialUsers)
+          setError(null)
+        }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'Unknown error')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    const loadInitialTenants = async () => {
+      try {
+        const availableTenants = await fetchTenants()
+        if (active) {
+          setTenants(availableTenants)
+          if (availableTenants.length > 0) {
+            setFormData((previous) => ({
+              ...previous,
+              tenantId: previous.tenantId || availableTenants[0].id,
+            }))
+          }
+        }
+      } catch (err) {
+        console.warn('Could not load tenants:', err)
+      }
+    }
+
+    void loadInitialUsers()
+    void loadInitialTenants()
+    return () => {
+      active = false
+    }
+  }, [fetchTenants, fetchUsers])
 
   const handleInviteSubmit = async (e: React.FormEvent) => {
     e.preventDefault()

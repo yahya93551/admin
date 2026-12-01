@@ -1,10 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { getTenantContext } from '@/lib/tenant'
 import InventoryUsersManager from '@/components/InventoryUsersManager'
 import SubscriptionRequestsManager from '@/components/SubscriptionRequestsManager'
+import WaafiPayPaymentsManager from '@/components/WaafiPayPaymentsManager'
+import AccountDeletionRequestsManager from '@/components/AccountDeletionRequestsManager'
 import type { ActivityLog, TenantContext, TenantMember, UserActivitySummary } from '@/types'
 
 interface AuthUser {
@@ -29,38 +32,23 @@ export default function AdminDashboard() {
   const [selectedUser, setSelectedUser] = useState<TenantMember | AuthUser | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [activeSection, setActiveSection] = useState<'overview' | 'users' | 'members' | 'logs' | 'inventory' | 'subscriptions'>('overview')
+  const [activeSection, setActiveSection] = useState<'overview' | 'users' | 'members' | 'logs' | 'inventory' | 'subscriptions' | 'account-deletions'>('overview')
   const [message, setMessage] = useState<string | null>(null)
   const router = useRouter()
-
-  useEffect(() => {
-    const section = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('section') : null
-    if (
-      section === 'overview' ||
-      section === 'users' ||
-      section === 'members' ||
-      section === 'logs' ||
-      section === 'inventory' ||
-      section === 'subscriptions'
-    ) {
-      setActiveSection(section)
-    }
-  }, [])
 
   useEffect(() => {
     const loadContext = async () => {
       setError(null)
       try {
         setLoading(true)
-        const { data: { user }, error } = await supabase.auth.getUser()
-        if (error || !user) throw new Error('Authentication required')
-        setTenant({
-          tenant_id: 'global',
-          role: 'super_admin',
-          user_id: user.id,
-          user_email: user.email || '',
-          isGlobalAdmin: true,
-        })
+        const context = await getTenantContext()
+        setTenant(context)
+        setActiveSection((current) =>
+          !context.isGlobalAdmin
+          && ['users', 'inventory', 'subscriptions', 'account-deletions'].includes(current)
+            ? 'overview'
+            : current
+        )
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unable to authenticate'
         setError(message)
@@ -73,61 +61,34 @@ export default function AdminDashboard() {
     }
 
     loadContext()
-  }, [])
+  }, [router])
 
-  useEffect(() => {
+  const fetchMembers = useCallback(async () => {
     if (!tenant) return
-
-    const loadData = async () => {
-      setLoading(true)
-      setError(null)
-      try {
-        await Promise.all([fetchAllUsers(), fetchAuthUsers(), fetchMembers()])
-        await fetchActivitySummary().catch((error) => {
-          if (error instanceof Error && error.message.includes('schema cache')) {
-            setTopUsers([])
-            return
-          }
-          throw error
-        })
-        await fetchActivityLogs().catch((error) => {
-          if (error instanceof Error && error.message.includes('schema cache')) {
-            setMessage('Activity logs are unavailable because the activity_logs table does not exist.')
-            setLogs([])
-            return
-          }
-          throw error
-        })
-      } catch (error) {
-        setError(error instanceof Error ? error.message : 'Failed to load admin data')
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    loadData()
-  }, [tenant])
-
-  const fetchMembers = async () => {
-    if (!tenant) return
-    const query = supabase
+    let query = supabase
       .from('tenant_members')
       .select('*')
       .order('created_at', { ascending: false })
+    if (!tenant.isGlobalAdmin) {
+      query = query.eq('tenant_id', tenant.tenant_id)
+    }
     const { data, error } = await query
 
     if (error) throw new Error(error.message)
     setMembers(data ?? [])
-  }
+  }, [tenant])
 
-  const fetchActivityLogs = async () => {
+  const fetchActivityLogs = useCallback(async () => {
     if (!tenant) return
     try {
-      const query = supabase
+      let query = supabase
         .from('activity_logs')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(20)
+      if (!tenant.isGlobalAdmin) {
+        query = query.eq('tenant_id', tenant.tenant_id)
+      }
       const { data, error } = await query
 
       if (error) throw new Error(error.message)
@@ -139,9 +100,9 @@ export default function AdminDashboard() {
       }
       throw error
     }
-  }
+  }, [tenant])
 
-  const fetchActivitySummary = async () => {
+  const fetchActivitySummary = useCallback(async () => {
     const response = await fetch('/api/admin/activity-summary')
     if (!response.ok) {
       const json = await response.json()
@@ -149,9 +110,9 @@ export default function AdminDashboard() {
     }
     const json = await response.json()
     setTopUsers(json.users ?? [])
-  }
+  }, [])
 
-  const fetchAllUsers = async () => {
+  const fetchAllUsers = useCallback(async () => {
     if (!tenant) return
     const { data, error } = await supabase
       .from('tenant_members')
@@ -160,9 +121,9 @@ export default function AdminDashboard() {
 
     if (error) throw new Error(error.message)
     setUsers(data ?? [])
-  }
+  }, [tenant])
 
-  const fetchAuthUsers = async () => {
+  const fetchAuthUsers = useCallback(async () => {
     if (!tenant) return
     const response = await fetch('/api/admin/users')
     if (!response.ok) {
@@ -171,17 +132,20 @@ export default function AdminDashboard() {
     }
     const json = await response.json()
     setAuthUsers(json.users ?? [])
-  }
+  }, [tenant])
 
-  const fetchUserLogs = async (userId: string) => {
+  const fetchUserLogs = useCallback(async (userId: string) => {
     if (!tenant) return
     try {
-      const query = supabase
+      let query = supabase
         .from('activity_logs')
         .select('*')
         .eq('performed_by', userId)
         .order('created_at', { ascending: false })
         .limit(10)
+      if (!tenant.isGlobalAdmin) {
+        query = query.eq('tenant_id', tenant.tenant_id)
+      }
       const { data, error } = await query
 
       if (error) throw new Error(error.message)
@@ -193,7 +157,51 @@ export default function AdminDashboard() {
       }
       throw error
     }
-  }
+  }, [tenant])
+
+  useEffect(() => {
+    if (!tenant) return
+
+    const loadData = async () => {
+      setLoading(true)
+      setError(null)
+      try {
+        if (tenant.isGlobalAdmin) {
+          await Promise.all([fetchAllUsers(), fetchAuthUsers(), fetchMembers()])
+          await fetchActivitySummary().catch((error) => {
+            if (error instanceof Error && error.message.includes('schema cache')) {
+              setTopUsers([])
+              return
+            }
+            throw error
+          })
+          await fetchActivityLogs().catch((error) => {
+            if (error instanceof Error && error.message.includes('schema cache')) {
+              setMessage('Activity logs are unavailable because the activity_logs table does not exist.')
+              setLogs([])
+              return
+            }
+            throw error
+          })
+        } else {
+          await Promise.all([fetchMembers(), fetchActivityLogs()])
+        }
+      } catch (error) {
+        setError(error instanceof Error ? error.message : 'Failed to load admin data')
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    void loadData()
+  }, [
+    tenant,
+    fetchActivityLogs,
+    fetchActivitySummary,
+    fetchAllUsers,
+    fetchAuthUsers,
+    fetchMembers,
+  ])
 
   const toggleMemberActive = async (member: TenantMember) => {
     if (!tenant) return
@@ -220,6 +228,12 @@ export default function AdminDashboard() {
     await supabase.auth.signOut()
     router.push('/login')
   }
+
+  const selectedUserEmail = selectedUser
+    ? 'user_email' in selectedUser
+      ? selectedUser.user_email
+      : selectedUser.email ?? ''
+    : ''
 
   if (!tenant) {
     if (error) {
@@ -273,8 +287,8 @@ export default function AdminDashboard() {
           <div className="text-sm font-semibold uppercase tracking-[0.15em] text-slate-500 mb-3">Navigation</div>
           <div className="flex gap-3 overflow-x-auto pb-1">
             {(tenant.isGlobalAdmin
-              ? (['users', 'overview', 'inventory', 'subscriptions', 'logs'] as const)
-              : (['overview', 'members', 'inventory', 'subscriptions', 'logs'] as const)
+              ? (['users', 'overview', 'inventory', 'subscriptions', 'account-deletions', 'logs'] as const)
+              : (['overview', 'members', 'logs'] as const)
             ).map((section) => (
               <button
                 key={section}
@@ -289,6 +303,8 @@ export default function AdminDashboard() {
                   ? 'Inventory Users'
                   : section === 'subscriptions'
                   ? 'Subscription Requests'
+                  : section === 'account-deletions'
+                  ? 'Account Deletions'
                   : section.charAt(0).toUpperCase() + section.slice(1)}
               </button>
             ))}
@@ -372,6 +388,10 @@ export default function AdminDashboard() {
                 </div>
               </div>
             </div>
+          )}
+
+          {activeSection === 'account-deletions' && tenant.isGlobalAdmin && (
+            <AccountDeletionRequestsManager />
           )}
 
           {activeSection === 'users' && tenant.isGlobalAdmin && (
@@ -491,15 +511,18 @@ export default function AdminDashboard() {
             </div>
           )}
 
-          {activeSection === 'inventory' && (
+          {activeSection === 'inventory' && tenant.isGlobalAdmin && (
             <div className="space-y-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
               <InventoryUsersManager />
             </div>
           )}
 
-          {activeSection === 'subscriptions' && (
-            <div className="space-y-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-              <SubscriptionRequestsManager />
+          {activeSection === 'subscriptions' && tenant.isGlobalAdmin && (
+            <div className="space-y-6">
+              <WaafiPayPaymentsManager />
+              <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+                <SubscriptionRequestsManager />
+              </div>
             </div>
           )}
 
@@ -508,7 +531,7 @@ export default function AdminDashboard() {
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-lg font-semibold text-slate-900">
-                    {selectedUser ? `Logs for ${((selectedUser as any).user_email ?? (selectedUser as any).email ?? '')}` : 'Activity Logs'}
+                    {selectedUser ? `Logs for ${selectedUserEmail}` : 'Activity Logs'}
                   </h2>
                   <p className="text-sm text-slate-500">
                     {selectedUser ? 'Recent actions by this user.' : 'Recent actions on your tenant.'}
